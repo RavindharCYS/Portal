@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SMA Test Portal</title>
+    <!-- Chart.js library for data visualization -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles to override/supplement Tailwind defaults or for specific components */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            /* Tailwind classes will define background gradient in HTML body */
+        }
+
+        /* Hide radio button input visually but keep accessible */
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border-width: 0;
+        }
+
+        /* Basic styles for elements that Tailwind might not cover directly or for specific overrides */
+        .header {
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(5px);
+        }
+        .stat-card {
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(5px);
+        }
+        .test-item {
+            border-left-width: 5px; /* Thicker border */
+        }
+        .test-item.completed {
+            border-left-color: #2ed573; /* Green */
+        }
+        .test-item.available {
+            border-left-color: #ffa502; /* Orange */
+        }
+        .test-item.locked {
+            border-left-color: #bbb; /* Light grey */
+        }
+        .status-badge {
+            text-transform: capitalize;
+        }
+        .status-badge.completed {
+            background-color: #2ed573;
+            color: white;
+        }
+        .status-badge.available {
+            background-color: #ffa502;
+            color: white;
+        }
+        .status-badge.locked {
+            background-color: #ddd;
+            color: #666;
+        }
+
+        /* Chart container placeholder for no data */
+        .chart-placeholder {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100%; /* Take full height of parent */
+            color: #777;
+            font-size: 16px;
+            text-align: center;
+        }
+
+        /* Progress Bar for test taking */
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            transition: width 0.4s ease-out;
+            border-radius: 12px 0 0 12px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding-right: 10px;
+            color: white;
+            font-weight: bold;
+            font-size: 14px;
+            box-sizing: border-box;
+            min-width: 0; /* Allow it to shrink if 0% */
+        }
+
+        /* Specific fix for Chart.js rendering within Tailwind flex/grid */
+        canvas {
+            width: 100% !important;
+            height: 100% !important;
+            max-width: 100% !important;
+            max-height: 100% !important;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-[#667eea] to-[#764ba2] min-h-screen flex items-center justify-center p-4">
+
+    <!-- This will be the root element for our single-page application -->
+    <div id="app-root" class="w-full max-w-7xl mx-auto">
+        <!-- Content will be rendered here by JavaScript -->
+    </div>
+
+    <script>
+        // --- Icon SVGs (directly embedded for simplicity without a JS icon library) ---
+        const ICON_CHEVRON_LEFT = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-left"><path d="m15 18-6-6 6-6"/></svg>`;
+        const ICON_CHEVRON_RIGHT = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right"><path d="m9 18 6-6-6-6"/></svg>`;
+        const ICON_ROTATE_CCW = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw"><path d="M3 12a9 9 0 1 0 9-9c-.75 0-1.48.08-2.17.24"/><path d="M3 16V3h4"/><path d="M12 2v4h4"/></svg>`;
+        const ICON_CHECK_CIRCLE = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check-circle"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>`;
+        const ICON_X_CIRCLE = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x-circle"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>`;
+
+        // --- Global State Variables (simulating React's useState) ---
+        let currentPage = 'login'; // 'login', 'dashboard', 'quizSelection', 'quizStart', 'quizQuestion', 'quizResults'
+        let currentUser = null;
+        let testResults = JSON.parse(localStorage.getItem('testResults')) || {}; // Stores {day1: {score: X, total: Y, answers: [...], completedAt: '...'}}
+        let selectedQuizKey = null; // e.g., 'day1', 'day2', 'day3'
+        let currentQuestionIndex = 0;
+        let userAnswers = {}; // { questionIndex: selectedOptionKey }
+        let quizStarted = false;
+
+        // --- Test Data (Same as before) ---
+        const testData = {
+            "day1": {
+                "title": "Goal Setting MCQ",
+                "questions": [
+                    { "id": 1, "question": "What does the 'S' in SMART goals stand for?", "options": { "A": "Specific", "B": "Strategic", "C": "Structured", "D": "Standard" }, "correct_answer": "A" },
+                    { "id": 2, "question": "Which of the following is NOT a characteristic of SMART goals?", "options": { "A": "Measurable", "B": "Ambiguous", "C": "Achievable", "D": "Time-bound" }, "correct_answer": "B" },
+                    { "id": 3, "question": "What is the primary benefit of setting goals?", "options": { "A": "More leisure time", "B": "Increased stress", "C": "Direction and focus", "D": "Reduced productivity" }, "correct_answer": "C" },
+                    { "id": 4, "question": "What does the 'R' in SMART goals stand for?", "options": { "A": "Reliable", "B": "Reasonable", "C": "Result-oriented", "D": "Relevant" }, "correct_answer": "D" },
+                    { "id": 5, "question": "A goal that is too easy to achieve may lead to:", "options": { "A": "Overachievement", "B": "Laziness", "C": "Lack of motivation", "D": "High morale" }, "correct_answer": "C" },
+                    { "id": 6, "question": "What is the importance of a deadline in goal setting?", "options": { "A": "Increases flexibility", "B": "Creates urgency", "C": "Reduces accountability", "D": "Increases ambiguity" }, "correct_answer": "B" },
+                    { "id": 7, "question": "Which of the following is an example of a measurable goal?", "options": { "A": "Improve communication", "B": "Get better at coding", "C": "Complete 5 coding problems per day", "D": "Be more confident" }, "correct_answer": "C" },
+                    { "id": 8, "question": "Reviewing progress toward a goal helps in:", "options": { "A": "Abandoning the goal", "B": "Identifying distractions", "C": "Adjusting strategies", "D": "Avoiding accountability" }, "correct_answer": "C" },
+                    { "id": 9, "question": "Which of these tools is commonly used for tracking goals?", "options": { "A": "Notepad", "B": "Calendar", "C": "To-do list apps", "D": "All of the above" }, "correct_answer": "D" },
+                    { "id": 10, "question": "What does the 'T' in SMART goals stand for?", "options": { "A": "Timely", "B": "Tangible", "C": "Targeted", "D": "Time-bound" }, "correct_answer": "D" },
+                    { "id": 11, "question": "Which of these is most likely to demotivate a person?", "options": { "A": "Achievable goals", "B": "Unrealistic goals", "C": "Clearly defined goals", "D": "Feedback and support" }, "correct_answer": "B" },
+                    { "id": 12, "question": "Breaking a large goal into smaller tasks helps in:", "options": { "A": "Reducing control", "B": "Increasing procrastination", "C": "Managing progress better", "D": "Confusing the process" }, "correct_answer": "C" },
+                    { "id": 13, "question": "When is the best time to review your goals?", "options": { "A": "Only at year-end", "B": "When you fail", "C": "Regularly", "D": "After achieving them" }, "correct_answer": "C" },
+                    { "id": 14, "question": "What should you do if you fail to meet a goal?", "options": { "A": "Quit trying", "B": "Analyze what went wrong", "C": "Blame others", "D": "Ignore it" }, "correct_answer": "B" },
+                    { "id": 15, "question": "Which of these is a good example of a time-bound goal?", "options": { "A": "Learn Python", "B": "Read more books", "C": "Finish 3 books in 2 months", "D": "Be more productive" }, "correct_answer": "C" }
+                ]
+            },
+            "day2": {
+                "title": "Interpersonal Skills MCQ",
+                "questions": [
+                    { "id": 1, "question": "Which of the following improves interpersonal communication?", "options": { "a": "Active listening", "b": "Multitasking", "c": "Ignoring body language", "d": "Speaking without thinking" }, "correct_answer": "a" },
+                    { "id": 2, "question": "Which of these is a barrier to effective interpersonal communication?", "options": { "a": "Clear speaking", "b": "Interrupting the speaker", "c": "Maintaining eye contact", "d": "Listening actively" }, "correct_answer": "b" },
+                    { "id": 3, "question": "What shows poor interpersonal behavior?", "options": { "a": "Interrupting others", "b": "Listening carefully", "c": "Showing empathy", "d": "Collaborating" }, "correct_answer": "a" },
+                    { "id": 4, "question": "Which of the following builds trust in teams?", "options": { "1": "Honesty", "2": "Hiding information", "3": "Blaming others", "4": "Being passive" }, "correct_answer": "1" },
+                    { "id": 5, "question": "What is the meaning of interpersonal skills?", "options": { "a": "Mathematical ability", "b": "Ability to interact effectively with others", "c": "Physical strength", "d": "Technical knowledge" }, "correct_answer": "b" },
+                    { "id": 6, "question": "Which of these reflects emotional intelligence in communication?", "options": { "a": "Understanding your emotions and others", "b": "Ignoring feelings", "c": "Reacting without thinking", "d": "Being rude" }, "correct_answer": "a" },
+                    { "id": 7, "question": "Which of these shows good interpersonal skills?", "options": { "a": "Listening carefully", "b": "Interrupting often", "c": "Ignoring people", "d": "Being aggressive" }, "correct_answer": "a" },
+                    { "id": 8, "question": "Which of these improves team collaboration?", "options": { "a": "Clear communication", "b": "Withholding information", "c": "Blaming team members", "d": "Ignoring feedback" }, "correct_answer": "a" },
+                    { "id": 9, "question": "Which non-verbal cue shows engagement?", "options": { "A": "Looking at your phone", "b": "Nodding while listening", "c": "Yawning", "d": "Crossing arms tightly" }, "correct_answer": "b" },
+                    { "id": 10, "question": "How can you show empathy in communication?", "options": { "a": "By understanding others' feelings", "b": "By focusing only on your thoughts", "c": "By ignoring emotions", "d": "By dominating the conversation" }, "correct_answer": "a" },
+                    { "id": 11, "question": "Which is a good way to start a difficult conversation?", "options": { "a": "Stay calm and be respectful", "b": "Raise your voice", "c": "Avoid eye contact", "d": "Ignore the person" }, "correct_answer": "a" },
+                    { "id": 12, "question": "What is assertiveness in communication?", "options": { "a": "Expressing needs respectfully", "b": "Being aggressive", "c": "Being silent", "d": "Ignoring others" }, "correct_answer": "a" },
+                    { "id": 13, "question": "Which of these is a good conflict resolution skill?", "options": { "a": "Listening to all sides", "b": "Avoiding the problem", "c": "Getting angry", "d": "Ignoring the issue" }, "correct_answer": "a" },
+                    { "id": 14, "question": "What helps improve interpersonal relationships at work?", "options": { "a": "Active listening and clear feedback", "b": "Assuming things", "c": "Avoiding conversations", "d": "Being defensive" }, "correct_answer": "a" },
+                    { "id": 15, "question": "Why is feedback important in communication?", "options": { "a": "It clarifies understanding", "b": "It creates confusion", "c": "It should be avoided", "d": "It is unnecessary" }, "correct_answer": "a" }
+                ]
+            },
+            "day3": {
+                "title": "Habit Formation MCQ",
+                "questions": [
+                    { "id": 1, "question": "Why is environment design important for habits?", "options": { "a": "It distracts us", "b": "It makes the habit easier", "c": "It makes us lazy", "d": "It has no role" }, "correct_answer": "b" },
+                    { "id": 2, "question": "Which example reflects habit temptation bundling?", "options": { "a": "Listening to music while jogging", "b": "Sleeping more", "c": "Skipping workouts", "d": "Eating junk food" }, "correct_answer": "a" },
+                    { "id": 3, "question": "Which mindset helps in building new habits?", "options": { "a": "Fixed mindset", "b": "Growth mindset", "c": "Negative mindset", "d": "Lazy mindset" }, "correct_answer": "b" },
+                    { "id": 4, "question": "How many days does it typically take to form a new habit according to research?", "options": { "A": "7 days", "b": "21 days", "c": "30 days", "d": "60 days" }, "correct_answer": "b" },
+                    { "id": 5, "question": "Which of the following is an example of a positive habit?", "options": { "a": "Smoking", "b": "Regular exercise", "c": "Overeating", "d": "Procrastination" }, "correct_answer": "b" },
+                    { "id": 6, "question": "Which brain part is linked to habit formation?", "options": { "a": "Hippocampus", "b": "Amygdala", "c": "Basal ganglia", "d": "Cerebellum" }, "correct_answer": "c" },
+                    { "id": 7, "question": "Which technique helps in breaking bad habits?", "options": { "a": "Avoiding triggers", "b": "Ignoring the habit", "c": "Worrying about it", "d": "Rewarding bad behavior" }, "correct_answer": "a" },
+                    { "id": 8, "question": "Which of these is a SMART goal for building a habit?", "options": { "a": "I will exercise sometime", "b": "I will exercise 30 minutes daily at 6 AM", "c": "I might start exercising", "d": "I will think about exercising" }, "correct_answer": "b" },
+                    { "id": 9, "question": "What is a cue in habit formation?", "options": { "A": "The reward", "B": "The reason", "C": "The trigger that starts the behavior", "D": "The habit itself" }, "correct_answer": "C" },
+                    { "id": 10, "question": "Which is a good example of habit stacking?", "options": { "a": "Reading after breakfast", "b": "Skipping meals", "c": "Sleeping late", "d": "Watching TV for hours" }, "correct_answer": "a" },
+                    { "id": 11, "question": "Which of the following is a keystone habit?", "options": { "a": "Brushing teeth", "b": "Smoking", "c": "Journaling", "d": "Skipping breakfast" }, "correct_answer": "a" },
+                    { "id": 12, "question": "What is the habit loop?", "options": { "a": "Trigger-Behavior-Reward", "b": "Plan-Do-Check", "c": "Goal-Achievement", "d": "Act-Learn" }, "correct_answer": "a" },
+                    { "id": 13, "question": "What role does consistency play in habit formation?", "options": { "a": "It has no impact", "b": "It helps build the habit", "c": "It weakens the habit", "d": "It delays progress" }, "correct_answer": "b" },
+                    { "id": 14, "question": "Which method helps track progress in building habits?", "options": { "a": "Guessing improvement", "b": "Keeping a habit journal", "c": "Ignoring progress", "d": "Avoiding measurements" }, "correct_answer": "b" },
+                    { "id": 15, "question": "Which statement reflects the power of small habits?", "options": { "a": "Big changes happen overnight", "b": "Small changes done consistently make big impact", "c": "Habits are useless", "d": "Change is impossible" }, "correct_answer": "b" }
+                ]
+            }
+        };
+
+        // --- Utility Functions ---
+
+        /**
+         * Clears all contents of the app-root and prepares it for new content.
+         */
+        function clearAppRoot() {
+            document.getElementById('app-root').innerHTML = '';
+        }
+
+        /**
+         * Safely cleans up Chart.js instances.
+         */
+        function destroyChartInstance(chartId) {
+            if (window[chartId + 'Instance']) {
+                window[chartId + 'Instance'].destroy();
+                window[chartId + 'Instance'] = null;
+            }
+        }
+
+        /**
+         * Get test status with proper unlocking logic
+         */
+        function getTestStatus(testDay) {
+            if (testResults[testDay]) {
+                return 'completed';
+            }
+            if (testDay === 'day1') {
+                return 'available';
+            }
+            if (testDay === 'day2' && testResults['day1']) {
+                return 'available';
+            }
+            if (testDay === 'day3' && testResults['day2']) {
+                return 'available';
+            }
+            return 'locked';
+        }
+
+        /**
+         * Calculates the score for a given quiz key and user answers.
+         * Ensures case-insensitive comparison for answers.
+         */
+        function calculateScore(quizKey, answers) {
+            let correct = 0;
+            const quizQuestions = testData[quizKey].questions;
+            quizQuestions.forEach((question, index) => {
+                const userAnswer = answers[index];
+                if (userAnswer && userAnswer.toUpperCase() === question.correct_answer.toUpperCase()) {
+                    correct++;
+                }
+            });
+            return correct;
+        }
+
+        // --- Core Render Function (The "App" component) ---
+
+        /**
+         * Main render function that decides which screen to show based on `currentPage` state.
+         */
+        function renderApp() {
+            clearAppRoot(); // Clear previous screen content
+
+            switch (currentPage) {
+                case 'login':
+                    renderLoginScreen();
+                    break;
+                case 'dashboard':
+                    renderDashboardScreen();
+                    break;
+                case 'quizSelection':
+                    renderQuizSelectionScreen();
+                    break;
+                case 'quizStart':
+                    renderQuizStartScreen();
+                    break;
+                case 'quizQuestion':
+                    renderQuizQuestionScreen();
+                    break;
+                case 'quizResults':
+                    renderQuizResultsScreen();
+                    break;
+                default:
+                    renderLoginScreen(); // Fallback
+                    break;
+            }
+        }
+
+        // --- Screen Rendering Functions ---
+
+        /**
+         * Renders the login screen.
+         */
+        function renderLoginScreen() {
+            const appRoot = document.getElementById('app-root');
+            appRoot.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md text-center">
+                        <h2 class="text-4xl font-extrabold text-gray-800 mb-8 flex items-center justify-center gap-3">
+                            <span role="img" aria-label="Graduation Cap">🎓</span> SMA Test Portal
+                        </h2>
+                        <form id="loginForm" class="space-y-6">
+                            <div>
+                                <label for="username" class="block text-left text-gray-700 font-semibold mb-2">Username:</label>
+                                <input type="text" id="username" required 
+                                       class="w-full px-5 py-3 border-2 border-gray-300 rounded-lg text-lg focus:outline-none focus:border-blue-600 transition-all duration-200"
+                                       value="Administrator">
+                            </div>
+                            <div>
+                                <label for="password" class="block text-left text-gray-700 font-semibold mb-2">Password:</label>
+                                <input type="password" id="password" required 
+                                       class="w-full px-5 py-3 border-2 border-gray-300 rounded-lg text-lg focus:outline-none focus:border-blue-600 transition-all duration-200"
+                                       value="Administrator!@#">
+                            </div>
+                            <button type="submit" 
+                                    class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-700 text-white text-xl font-bold rounded-lg hover:from-blue-700 hover:to-indigo-800 transition-all duration-300 transform hover:scale-105 shadow-lg">
+                                Login
+                            </button>
+                            <div id="loginError" class="text-red-600 text-base mt-4 font-medium"></div>
+                        </form>
+                    </div>
+                </div>
+            `;
+            // Attach event listener for login form
+            document.getElementById('loginForm').addEventListener('submit', handleLogin);
+        }
+
+        /**
+         * Handles the login form submission.
+         */
+        function handleLogin(e) {
+            e.preventDefault();
+            const usernameInput = document.getElementById('username');
+            const passwordInput = document.getElementById('password');
+            const loginErrorDiv = document.getElementById('loginError');
+
+            const username = usernameInput.value;
+            const password = passwordInput.value;
+
+            if (username === 'Administrator' && password === 'Administrator!@#') {
+                currentUser = {
+                    username: username,
+                    displayName: 'Administrator',
+                    loginTime: new Date().toISOString()
+                };
+                localStorage.setItem('currentUser', JSON.stringify(currentUser));
+                loginErrorDiv.textContent = '';
+                currentPage = 'dashboard'; // Navigate to dashboard
+                renderApp(); // Re-render the app
+            } else {
+                loginErrorDiv.textContent = 'Invalid credentials. Please try again.';
+            }
+        }
+
+        /**
+         * Renders the dashboard screen.
+         */
+        function renderDashboardScreen() {
+            const appRoot = document.getElementById('app-root');
+            appRoot.innerHTML = `
+                <div class="container mx-auto py-8">
+                    <div class="header bg-white shadow-lg rounded-2xl p-6 mb-8 flex flex-col md:flex-row justify-between items-center">
+                        <h1 class="text-3xl font-bold text-gray-800 mb-4 md:mb-0">Welcome, <span class="text-blue-600">${currentUser.displayName}</span>!</h1>
+                        <div class="flex flex-col md:flex-row space-y-3 md:space-y-0 md:space-x-4">
+                            <button onclick="handleShowQuizSelection()" class="px-6 py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition-colors">
+                                Go to Quizzes
+                            </button>
+                            <button onclick="logout()" class="px-6 py-3 bg-red-600 text-white font-semibold rounded-lg shadow-md hover:bg-red-700 transition-colors">
+                                Logout
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                        <!-- Test Status Card -->
+                        <div class="stat-card bg-white p-6 rounded-2xl shadow-lg">
+                            <h3 class="text-xl font-semibold text-gray-800 mb-6 text-center">📋 Test Progress</h3>
+                            <div class="flex flex-col gap-4" id="testStatus">
+                                <!-- Test items will be populated by JavaScript -->
+                            </div>
+                        </div>
+
+                        <!-- Score Overview Card -->
+                        <div class="stat-card bg-white p-6 rounded-2xl shadow-lg">
+                            <h3 class="text-xl font-semibold text-gray-800 mb-6 text-center">📊 Score Overview</h3>
+                            <div class="chart-container h-64 flex items-center justify-center" id="scoreChartContainer">
+                                <canvas id="scoreChart"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- Progress Chart Card -->
+                        <div class="stat-card bg-white p-6 rounded-2xl shadow-lg">
+                            <h3 class="text-xl font-semibold text-gray-800 mb-6 text-center">📈 Progress Analysis</h3>
+                            <div class="chart-container h-64 flex items-center justify-center" id="progressChartContainer">
+                                <canvas id="progressChart"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- Performance Stats Card -->
+                        <div class="stat-card bg-white p-6 rounded-2xl shadow-lg lg:col-span-full">
+                            <h3 class="text-xl font-semibold text-gray-800 mb-6 text-center">🎯 Performance Stats</h3>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4" id="performanceStats">
+                                <!-- Performance stats will be populated by JavaScript -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            // Call update functions for dashboard elements
+            updateTestStatus();
+            updateCharts();
+            updatePerformanceStats();
+        }
+
+        /**
+         * Renders the quiz selection screen.
+         */
+        function renderQuizSelectionScreen() {
+            const appRoot = document.getElementById('app-root');
+            appRoot.innerHTML = `
+                <div class="min-h-screen flex flex-col items-center justify-center p-4">
+                    <div class="text-center mb-10">
+                        <h1 class="text-5xl font-extrabold text-white mb-4">Interactive MCQ Tests</h1>
+                        <p class="text-white text-xl opacity-90">Choose a test to begin your assessment</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-8 w-full max-w-5xl">
+                        ${Object.entries(testData).map(([key, quiz]) => `
+                            <div class="bg-white rounded-2xl shadow-xl p-8 hover:shadow-2xl transition-all duration-300 cursor-pointer transform hover:-translate-y-2 hover:scale-102"
+                                 onclick="handleQuizSelect('${key}')">
+                                <div class="text-center">
+                                    <h3 class="text-2xl font-bold text-gray-800 mb-4">${quiz.title}</h3>
+                                    <p class="text-gray-600 text-lg mb-6">${quiz.questions.length} Questions</p>
+                                    <button class="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 transition-colors text-lg font-semibold">
+                                        Take Test
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <button onclick="currentPage = 'dashboard'; renderApp();" class="mt-8 text-white hover:text-blue-200 transition-colors text-lg flex items-center gap-2">
+                        ${ICON_CHEVRON_LEFT} Back to Dashboard
+                    </button>
+                </div>
+            `;
+        }
+
+        /**
+         * Handles selecting a quiz from the selection screen.
+         */
+        function handleQuizSelect(quizKey) {
+            selectedQuizKey = quizKey;
+            currentQuestionIndex = 0;
+            userAnswers = {}; // Reset answers for new quiz
+            quizStarted = false; // Quiz not started yet
+            currentPage = 'quizStart';
+            renderApp();
+        }
+
+        /**
+         * Handles showing the quiz selection screen from the dashboard.
+         */
+        function handleShowQuizSelection() {
+            currentPage = 'quizSelection';
+            renderApp();
+        }
+
+        /**
+         * Renders the quiz start screen.
+         */
+        function renderQuizStartScreen() {
+            const quiz = testData[selectedQuizKey];
+            const appRoot = document.getElementById('app-root');
+            appRoot.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-xl p-10 w-full max-w-2xl text-center">
+                        <h2 class="text-4xl font-extrabold text-gray-800 mb-5">${quiz.title}</h2>
+                        <p class="text-gray-700 text-xl mb-8 leading-relaxed">
+                            This test contains <span class="font-bold text-blue-600">${quiz.questions.length}</span> multiple choice questions.
+                            Choose the best answer for each question. Good luck!
+                        </p>
+                        <div class="space-y-6">
+                            <button onclick="startQuiz()"
+                                    class="w-full py-4 bg-green-600 text-white text-2xl font-bold rounded-xl hover:bg-green-700 transition-all duration-300 transform hover:scale-105 shadow-lg">
+                                Start Quiz
+                            </button>
+                            <button onclick="resetQuizSelection()"
+                                    class="w-full py-3 text-lg font-semibold text-gray-600 hover:text-gray-800 transition-colors flex items-center justify-center gap-2">
+                                ${ICON_CHEVRON_LEFT} Back to Quiz Selection
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        /**
+         * Sets quizStarted to true and navigates to the first question.
+         */
+        function startQuiz() {
+            quizStarted = true;
+            currentPage = 'quizQuestion';
+            renderApp();
+        }
+
+        /**
+         * Renders the quiz question screen.
+         */
+        function renderQuizQuestionScreen() {
+            const quiz = testData[selectedQuizKey];
+            const question = quiz.questions[currentQuestionIndex];
+            const appRoot = document.getElementById('app-root');
+
+            const progress = ((currentQuestionIndex + 1) / quiz.questions.length) * 100;
+
+            appRoot.innerHTML = `
+                <div class="container mx-auto py-8">
+                    <div class="bg-white rounded-2xl shadow-xl p-8">
+                        <!-- Progress bar -->
+                        <div class="mb-8">
+                            <div class="flex justify-between items-center mb-3">
+                                <span class="text-base font-medium text-gray-600">Progress</span>
+                                <span class="text-base font-medium text-gray-600">
+                                    ${currentQuestionIndex + 1} of ${quiz.questions.length}
+                                </span>
+                            </div>
+                            <div class="w-full bg-gray-200 rounded-full h-3.5">
+                                <div class="progress-fill h-full rounded-full transition-all duration-300"
+                                     style="width: ${progress}%">
+                                    ${progress > 5 ? `${Math.round(progress)}%` : ''}
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Question -->
+                        <div class="mb-10">
+                            <h3 class="text-3xl font-bold text-gray-800 mb-6">
+                                Question ${currentQuestionIndex + 1}
+                            </h3>
+                            <p class="text-xl text-gray-700 mb-8 leading-relaxed">${question.question}</p>
+
+                            <div class="space-y-4">
+                                ${Object.entries(question.options).map(([key, value]) => `
+                                    <label class="block">
+                                        <div class="p-5 border-2 rounded-xl cursor-pointer transition-all duration-200 hover:bg-blue-50 
+                                            ${userAnswers[currentQuestionIndex] === key.toUpperCase()
+                                                ? 'border-blue-600 bg-blue-50 shadow-md'
+                                                : 'border-gray-200 hover:border-blue-400'}">
+                                            <input
+                                                type="radio"
+                                                name="question-${currentQuestionIndex}"
+                                                value="${key.toUpperCase()}"
+                                                ${userAnswers[currentQuestionIndex] === key.toUpperCase() ? 'checked' : ''}
+                                                onchange="handleAnswerSelect('${key.toUpperCase()}')"
+                                                class="sr-only"
+                                            />
+                                            <div class="flex items-center">
+                                                <span class="w-7 h-7 rounded-full border-2 border-gray-400 mr-4 flex items-center justify-center text-base font-medium text-gray-700
+                                                    ${userAnswers[currentQuestionIndex] === key.toUpperCase() ? 'bg-blue-600 border-blue-600 text-white' : ''}">
+                                                    ${key.toUpperCase()}
+                                                </span>
+                                                <span class="text-lg text-gray-800">${value}</span>
+                                            </div>
+                                        </div>
+                                    </label>
+                                `).join('')}
+                            </div>
+                        </div>
+
+                        <!-- Navigation -->
+                        <div class="flex flex-col sm:flex-row justify-between items-center space-y-4 sm:space-y-0">
+                            <button
+                                onclick="prevQuestion()"
+                                ${currentQuestionIndex === 0 ? 'disabled' : ''}
+                                class="flex items-center px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-lg">
+                                ${ICON_CHEVRON_LEFT}
+                                Previous
+                            </button>
+
+                            <div class="flex space-x-4">
+                                <button
+                                    onclick="resetCurrentQuiz()"
+                                    class="flex items-center px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors duration-200 font-semibold text-lg">
+                                    ${ICON_ROTATE_CCW}
+                                    Reset
+                                </button>
+
+                                ${currentQuestionIndex === quiz.questions.length - 1 ? `
+                                    <button
+                                        onclick="submitQuiz()"
+                                        class="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors duration-200 font-bold text-lg shadow-md">
+                                        Submit Quiz
+                                    </button>
+                                ` : `
+                                    <button
+                                        onclick="nextQuestion()"
+                                        class="flex items-center px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors duration-200 font-bold text-lg shadow-md">
+                                        Next
+                                        ${ICON_CHEVRON_RIGHT}
+                                    </button>
+                                `}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        /**
+         * Handles selecting an answer for the current question.
+         */
+        function handleAnswerSelect(answer) {
+            userAnswers = {
+                ...userAnswers,
+                [currentQuestionIndex]: answer
+            };
+            // Re-render to show immediate selection highlight
+            renderApp();
+        }
+
+        /**
+         * Moves to the next question.
+         */
+        function nextQuestion() {
+            if (currentQuestionIndex < testData[selectedQuizKey].questions.length - 1) {
+                currentQuestionIndex++;
+                renderApp();
+            }
+        }
+
+        /**
+         * Moves to the previous question.
+         */
+        function prevQuestion() {
+            if (currentQuestionIndex > 0) {
+                currentQuestionIndex--;
+                renderApp();
+            }
+        }
+
+        /**
+         * Submits the quiz, calculates results, and navigates to the results screen.
+         */
+        function submitQuiz() {
+            const quiz = testData[selectedQuizKey];
+            const unansweredCount = quiz.questions.length - Object.keys(userAnswers).length;
+
+            if (unansweredCount > 0) {
+                const confirmSubmit = confirm(`You have ${unansweredCount} unanswered questions. Are you sure you want to submit?`);
+                if (!confirmSubmit) {
+                    return; // Stop submission
+                }
+            }
+
+            const score = calculateScore(selectedQuizKey, userAnswers);
+
+            testResults[selectedQuizKey] = {
+                score: score,
+                total: quiz.questions.length,
+                answers: { ...userAnswers }, // Save a copy of answers
+                completedAt: new Date().toISOString()
+            };
+            localStorage.setItem('testResults', JSON.stringify(testResults));
+
+            currentPage = 'quizResults';
+            renderApp();
+        }
+
+        /**
+         * Renders the quiz results screen.
+         */
+        function renderQuizResultsScreen() {
+            const quiz = testData[selectedQuizKey];
+            const score = testResults[selectedQuizKey].score;
+            const totalQuestions = quiz.questions.length;
+            const percentage = Math.round((score / totalQuestions) * 100);
+            const savedAnswers = testResults[selectedQuizKey].answers; // Retrieve saved answers
+
+            const appRoot = document.getElementById('app-root');
+            appRoot.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center p-4">
+                    <div class="bg-white rounded-2xl shadow-xl p-10 w-full max-w-4xl">
+                        <div class="text-center mb-10">
+                            <h2 class="text-4xl font-extrabold text-gray-800 mb-4">Quiz Results</h2>
+                            <div class="text-7xl font-bold mb-4">
+                                <span class="${percentage >= 70 ? 'text-green-600' : percentage >= 50 ? 'text-yellow-600' : 'text-red-600'}">
+                                    ${percentage}%
+                                </span>
+                            </div>
+                            <p class="text-2xl text-gray-700">
+                                You scored <span class="font-bold">${score}</span> out of <span class="font-bold">${totalQuestions}</span> questions correctly!
+                            </p>
+                        </div>
+
+                        <div class="space-y-6 mb-10">
+                            ${quiz.questions.map((q, index) => {
+                                const userAnswerKey = savedAnswers[index];
+                                const isCorrect = userAnswerKey && userAnswerKey.toUpperCase() === q.correct_answer.toUpperCase();
+                                const userAnswerText = userAnswerKey ? q.options[userAnswerKey] : "Not answered";
+                                const correctAnswerText = q.options[q.correct_answer];
+
+                                return `
+                                    <div class="p-5 rounded-xl border-2 ${isCorrect ? 'border-green-300 bg-green-50' : 'border-red-300 bg-red-50'} shadow-sm">
+                                        <div class="flex items-start space-x-4">
+                                            <div class="flex-shrink-0 mt-1">
+                                                ${isCorrect ? `<span class="text-green-600">${ICON_CHECK_CIRCLE}</span>` : `<span class="text-red-600">${ICON_X_CIRCLE}</span>`}
+                                            </div>
+                                            <div class="flex-1">
+                                                <p class="font-bold text-lg text-gray-800 mb-2">Q${index + 1}: ${q.question}</p>
+                                                <p class="text-base text-gray-700">
+                                                    Your Answer: <span class="${isCorrect ? 'text-green-700' : 'text-red-700 font-semibold'}">${userAnswerText}</span>
+                                                </p>
+                                                ${!isCorrect ? `
+                                                    <p class="text-base text-green-700">
+                                                        Correct Answer: <span class="font-semibold">${correctAnswerText}</span>
+                                                    </p>
+                                                ` : ''}
+                                            </div>
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+
+                        <div class="text-center">
+                            <button onclick="resetQuizSelection()"
+                                    class="px-8 py-4 bg-blue-600 text-white text-xl font-bold rounded-lg hover:bg-blue-700 transition-colors duration-300 shadow-lg transform hover:scale-105">
+                                Take Another Quiz
+                            </button>
+                            <button onclick="currentPage = 'dashboard'; renderApp();" class="mt-4 block mx-auto text-gray-600 hover:text-gray-800 transition-colors text-lg">
+                                Back to Dashboard
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        /**
+         * Resets the current quiz state and goes back to quiz selection.
+         */
+        function resetCurrentQuiz() {
+            if (confirm("Are you sure you want to reset this quiz? Your current progress will be lost.")) {
+                selectedQuizKey = null;
+                currentQuestionIndex = 0;
+                userAnswers = {};
+                quizStarted = false;
+                currentPage = 'quizSelection';
+                renderApp();
+            }
+        }
+
+        /**
+         * Resets state to go back to quiz selection from start/results screen.
+         */
+        function resetQuizSelection() {
+            selectedQuizKey = null;
+            currentQuestionIndex = 0;
+            userAnswers = {};
+            quizStarted = false;
+            currentPage = 'quizSelection';
+            renderApp();
+        }
+
+        /**
+         * Logs out the user and goes to the login screen.
+         */
+        function logout() {
+            if (confirm("Are you sure you want to logout?")) {
+                localStorage.removeItem('currentUser');
+                // localStorage.removeItem('testResults'); // Uncomment if you want to clear results on logout
+                currentUser = null;
+                testResults = JSON.parse(localStorage.getItem('testResults')) || {}; // Reload results just in case
+                destroyChartInstance('scoreChart');
+                destroyChartInstance('progressChart');
+                currentPage = 'login';
+                renderApp();
+            }
+        }
+
+        // --- Dashboard Chart and Stats Update Functions (Reused and adapted) ---
+
+        function updateCharts() {
+            updateScoreChart();
+            updateProgressChart();
+        }
+
+        function updateScoreChart() {
+            const chartContainer = document.getElementById('scoreChartContainer');
+            destroyChartInstance('scoreChart'); // Destroy existing chart if any
+
+            let totalCorrect = 0;
+            let totalIncorrect = 0;
+
+            Object.values(testResults).forEach(result => {
+                totalCorrect += result.score;
+                totalIncorrect += (result.total - result.score);
+            });
+
+            if (totalCorrect === 0 && totalIncorrect === 0) {
+                chartContainer.innerHTML = '<div class="chart-placeholder">No test data yet!</div>';
+            } else {
+                chartContainer.innerHTML = '<canvas id="scoreChart"></canvas>';
+                const ctx = document.getElementById('scoreChart').getContext('2d');
+                window.scoreChartInstance = new Chart(ctx, {
+                    type: 'pie',
+                    data: {
+                        labels: ['Correct Answers', 'Incorrect Answers'],
+                        datasets: [{
+                            data: [totalCorrect, totalIncorrect],
+                            backgroundColor: ['#2ed573', '#ff4757'],
+                            borderColor: 'rgba(255, 255, 255, 0.8)',
+                            borderWidth: 2
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { position: 'bottom', labels: { font: { size: 14 } } },
+                            tooltip: { callbacks: { label: (context) => `${context.label}: ${context.parsed}` } }
+                        }
+                    }
+                });
+            }
+        }
+
+        function updateProgressChart() {
+            const chartContainer = document.getElementById('progressChartContainer');
+            destroyChartInstance('progressChart'); // Destroy existing chart if any
+
+            const testsLabels = [];
+            const scoresData = [];
+            const backgroundColors = [];
+            const orderedTestKeys = ['day1', 'day2', 'day3'];
+            const colorPalette = ['#667eea', '#764ba2', '#f093fb'];
+
+            orderedTestKeys.forEach((key, index) => {
+                const testTitle = testData[key].title.split(':')[0].trim();
+                testsLabels.push(testTitle);
+                if (testResults[key]) {
+                    const percentage = Math.round((testResults[key].score / testResults[key].total) * 100);
+                    scoresData.push(percentage);
+                    backgroundColors.push(colorPalette[index % colorPalette.length]);
+                } else {
+                    scoresData.push(0);
+                    backgroundColors.push('#ccc');
+                }
+            });
+
+            const allScoresZero = scoresData.every(score => score === 0);
+            if (allScoresZero) {
+                chartContainer.innerHTML = '<div class="chart-placeholder">No test scores yet!</div>';
+            } else {
+                chartContainer.innerHTML = '<canvas id="progressChart"></canvas>';
+                const ctx = document.getElementById('progressChart').getContext('2d');
+                window.progressChartInstance = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: testsLabels,
+                        datasets: [{
+                            label: 'Score Percentage',
+                            data: scoresData,
+                            backgroundColor: backgroundColors,
+                            borderColor: backgroundColors.map(color => color.replace(')', ', 0.8)')),
+                            borderWidth: 1,
+                            borderRadius: 8,
+                            barThickness: 40
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                max: 100,
+                                title: { display: true, text: 'Score (%)', font: { size: 14 } },
+                                ticks: { callback: (value) => value + '%', font: { size: 12 } },
+                                grid: { color: 'rgba(0,0,0,0.05)' }
+                            },
+                            x: {
+                                grid: { display: false },
+                                ticks: { font: { size: 12 } }
+                            }
+                        },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: { callbacks: { label: (context) => `${context.dataset.label}: ${context.parsed.y}%` } }
+                        }
+                    }
+                });
+            }
+        }
+
+        function updatePerformanceStats() {
+            const performanceStatsDiv = document.getElementById('performanceStats');
+
+            const completedTests = Object.keys(testResults).length;
+            const totalTests = Object.keys(testData).length;
+
+            let totalQuestionsAttempted = 0;
+            let totalCorrectAnswers = 0;
+
+            Object.values(testResults).forEach(result => {
+                totalQuestionsAttempted += result.total;
+                totalCorrectAnswers += result.score;
+            });
+
+            const averageScorePercentage = totalQuestionsAttempted > 0 ?
+                Math.round((totalCorrectAnswers / totalQuestionsAttempted) * 100) : 0;
+
+            performanceStatsDiv.innerHTML = `
+                <div class="p-5 bg-blue-50 rounded-xl shadow-sm text-center">
+                    <div class="text-4xl font-bold text-blue-600 mb-2">${completedTests}/${totalTests}</div>
+                    <div class="text-base text-gray-700">Tests Completed</div>
+                </div>
+                <div class="p-5 bg-green-50 rounded-xl shadow-sm text-center">
+                    <div class="text-4xl font-bold text-green-600 mb-2">${averageScorePercentage}%</div>
+                    <div class="text-base text-gray-700">Overall Average Score</div>
+                </div>
+                <div class="p-5 bg-orange-50 rounded-xl shadow-sm text-center">
+                    <div class="text-4xl font-bold text-orange-600 mb-2">${totalCorrectAnswers}/${totalQuestionsAttempted}</div>
+                    <div class="text-base text-gray-700">Total Correct Answers</div>
+                </div>
+            `;
+        }
+
+        function updateTestStatus() {
+            const testStatusContainer = document.getElementById('testStatus');
+            const allTestKeys = Object.keys(testData);
+
+            const testsHtml = allTestKeys.map(key => {
+                const status = getTestStatus(key);
+                const test = testData[key];
+                const statusClass = status;
+                const statusText = status === 'completed' ? 'Completed' :
+                                   status === 'available' ? 'Available' : 'Locked';
+
+                let actionContent = '';
+                if (status === 'available') {
+                    actionContent = `
+                        <button onclick="handleQuizSelect('${key}')"
+                                class="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-md hover:bg-blue-700 transition-colors">
+                            Take Test
+                        </button>
+                    `;
+                } else if (status === 'completed') {
+                    const score = testResults[key] ? testResults[key].score : 0;
+                    const total = testResults[key] ? testResults[key].total : test.questions.length;
+                    actionContent = `<span class="text-green-600 font-bold text-sm">${score}/${total}</span>`;
+                } else { // Locked
+                     actionContent = `
+                        <button disabled
+                                class="px-4 py-2 bg-gray-300 text-gray-600 text-sm font-semibold rounded-md cursor-not-allowed">
+                            Locked
+                        </button>
+                    `;
+                }
+
+                return `
+                    <div class="test-item ${statusClass} flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 bg-white rounded-lg shadow-sm hover:shadow-md transition-shadow duration-200">
+                        <div class="mb-2 sm:mb-0">
+                            <strong class="text-lg text-gray-800">${test.title}</strong>
+                        </div>
+                        <div class="flex items-center space-x-3 w-full sm:w-auto justify-between sm:justify-end">
+                            <span class="status-badge ${statusClass} px-3 py-1 text-xs rounded-full font-bold">${statusText}</span>
+                            ${actionContent}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            testStatusContainer.innerHTML = testsHtml;
+        }
+
+        // --- Initial Application Load ---
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedUser = localStorage.getItem('currentUser');
+            if (savedUser) {
+                currentUser = JSON.parse(savedUser);
+                currentPage = 'dashboard';
+            } else {
+                currentPage = 'login';
+            }
+            renderApp(); // Initial render based on login status
+        });
+    </script>
+</body>
+</html>
